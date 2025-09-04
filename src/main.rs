@@ -26,6 +26,7 @@ struct MapData {
     song_name: String,
     // song_sub_name: String,
     song_author: String,
+    #[serde(rename = "BSRKey")]
     bsr_key: Option<String>,
     duration: u32,
     unix_timestamp: u64,
@@ -53,6 +54,7 @@ async fn scrobble(
         "media_player_version": game_version,
         "submission_client": "bs-scrobbler",
         "submission_client_version": "0.1",
+        "duration": duration,
     });
 
     if let Some(key) = bsr_key {
@@ -69,7 +71,6 @@ async fn scrobble(
                     "additional_info": additional_info,
                     "artist_name": song_author,
                     "track_name": song_name,
-                    "duration": duration
                 }
             }
         ]
