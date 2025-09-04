@@ -44,8 +44,21 @@ async fn scrobble(
     unix_timestamp: u64,
     api_token: &str,
     game_version: &str,
+    bsr_key: &Option<String>,
 ) -> Result<(), Error> {
     let client = Client::new();
+
+    let mut additional_info = serde_json::json!({
+        "media_player": "Beat Saber",
+        "media_player_version": game_version,
+        "submission_client": "bs-scrobbler",
+        "submission_client_version": "0.1",
+    });
+
+    if let Some(key) = bsr_key {
+        additional_info["origin_url"] =
+            serde_json::json!(format!("https://beatsaver.com/maps/{}", key));
+    }
 
     let listen_data = serde_json::json!({
         "listen_type": "single",
@@ -53,12 +66,7 @@ async fn scrobble(
             {
                 "listened_at": unix_timestamp/1000-duration as u64,
                 "track_metadata": {
-                    "additional_info": {
-                        "media_player": "Beat Saber",
-                        "media_player_version": game_version,
-                        "submission_client": "bs-scrobbler",
-                        "submission_client_version": "0.1",
-                    },
+                    "additional_info": additional_info,
                     "artist_name": song_author,
                     "track_name": song_name,
                     "duration": duration
@@ -184,6 +192,7 @@ async fn main() {
                                         data.unix_timestamp,
                                         &api_token_clone,
                                         &data.game_version,
+                                        &data.bsr_key,
                                     )
                                     .await
                                     .unwrap();
