@@ -12,39 +12,24 @@ use tokio::time::sleep;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::protocol::Message;
 
+const MIN_LISTEN_PERCENTAGE: f32 = 60.0;
+const MIN_LISTEN_SECONDS: u32 = 30;
+
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "PascalCase")]
 struct MapData {
     game_version: String,
-    in_level: bool,
     level_paused: bool,
     level_finished: bool,
     level_failed: bool,
     level_quit: bool,
-    hash: Option<String>,
-    level_id: Option<String>,
     song_name: String,
-    song_sub_name: String,
+    // song_sub_name: String,
     song_author: String,
-    mapper: String,
-    mappers: Vec<String>,
     bsr_key: Option<String>,
-    // cover_image: Option<String>,
     duration: u32,
-    // bpm: Option<u32>,
-    // njs: Option<f64>,
-    // practice_mode: bool,
-    // practice_mode_modifiers: PracticeModeModifiers,
     unix_timestamp: u64,
 }
-
-// #[derive(Debug, Serialize, Deserialize)]
-// #[serde(rename_all = "PascalCase")]
-// struct PracticeModeModifiers {
-//     song_speed_mul: f32,
-//     start_in_advance_and_clear_notes: bool,
-//     song_start_time: f32,
-// }
 
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "PascalCase")]
@@ -188,7 +173,9 @@ async fn main() {
                                 "Level finished or quit/failed, time elapsed: {}s ({:.1}% of {})",
                                 elapsed, percentage, data.duration
                             );
-                                if percentage >= 60_f32 || elapsed >= 30 {
+                                if percentage >= MIN_LISTEN_PERCENTAGE
+                                    || elapsed >= MIN_LISTEN_SECONDS
+                                {
                                     println!("Scrobbling");
                                     scrobble(
                                         &data.song_name,
