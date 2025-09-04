@@ -1,5 +1,6 @@
 use std::env;
 use std::sync::Arc;
+use std::time::Duration;
 
 use futures_util::StreamExt;
 use reqwest::{Client, Error};
@@ -7,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::from_str;
 use tokio::sync::Mutex;
 use tokio::task;
+use tokio::time::sleep;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::protocol::Message;
 
@@ -111,87 +113,116 @@ async fn main() {
     let url_map_data = "ws://127.0.0.1:2946/BSDataPuller/MapData";
     let url_live_data = "ws://127.0.0.1:2946/BSDataPuller/LiveData";
 
-    let time_elapsed = Arc::new(Mutex::new(0u32));
+    let time_elapsed_arc = Arc::new(Mutex::new(0u32));
 
-    let time_elapsed_clone = Arc::clone(&time_elapsed);
-    let live_data_task = task::spawn(async move {
-        let (ws_stream, _) = connect_async(url_live_data)
-            .await
-            .expect("Failed to connect to BSDataPuller LiveData WebSocket");
+    loop {
+        println!("Waiting for BSDataPuller WebSocket to become available");
+        while connect_async(url_live_data).await.is_err() {
+            sleep(Duration::new(5, 0)).await;
+        }
 
-        println!("Connected to BSDataPuller LiveData WebSocket");
-
-        let (_, mut read) = ws_stream.split();
-
-        while let Some(msg) = read.next().await {
-            match msg {
-                Ok(Message::Text(text)) => match from_str::<LiveData>(&text) {
-                    Ok(data) => {
-                        let mut elapsed_guard = time_elapsed_clone.lock().await;
-                        *elapsed_guard = data.time_elapsed;
-                    }
-                    Err(err) => eprintln!("Failed to parse LiveData json: {}", err),
-                },
-                Ok(_) => {}
+        let time_elapsed = Arc::clone(&time_elapsed_arc);
+        let mut live_data_task = task::spawn(async move {
+            let (ws_stream, _) = match connect_async(url_live_data).await {
+                Ok(w) => w,
                 Err(e) => {
-                    eprintln!("WebSocket error: {}", e);
-                    break;
+                    eprintln!(
+                        "Failed to connect to BSDataPuller LiveData WebSocket: {}",
+                        e
+                    );
+                    return;
                 }
-            }
-        }
-    });
+            };
 
-    let (ws_stream, _) = connect_async(url_map_data)
-        .await
-        .expect("Failed to connect to BSDataPuller WebSocket");
+            println!("Connected to BSDataPuller LiveData WebSocket");
 
-    println!("Connected to BSDataPuller WebSocket for MapData");
+            let (_, mut read) = ws_stream.split();
 
-    let (_, mut read) = ws_stream.split();
-
-    while let Some(msg) = read.next().await {
-        match msg {
-            Ok(Message::Text(text)) => match from_str::<MapData>(&text) {
-                Ok(data) => {
-                    println!("data here:\n{:#?}", data);
-
-                    if data.level_finished || data.level_quit || data.level_failed {
-                        let elapsed = {
-                            let elapsed_guard = time_elapsed.lock().await;
-                            *elapsed_guard
-                        };
-
-                        let percentage = elapsed as f32 / data.duration as f32 * 100_f32;
-                        println!(
-                            "Level finished or quit/failed, time elapsed: {}s ({:.1}% of {})",
-                            elapsed, percentage, data.duration
-                        );
-                        if percentage >= 60_f32 || elapsed >= 30 {
-                            println!("Scrobbling");
-                            scrobble(
-                                &data.song_name,
-                                &data.song_author,
-                                data.duration,
-                                data.unix_timestamp,
-                                &api_token,
-                                &data.game_version,
-                            )
-                            .await
-                            .unwrap();
+            while let Some(msg) = read.next().await {
+                match msg {
+                    Ok(Message::Text(text)) => match from_str::<LiveData>(&text) {
+                        Ok(data) => {
+                            let mut elapsed_guard = time_elapsed.lock().await;
+                            *elapsed_guard = data.time_elapsed;
                         }
+                        Err(err) => eprintln!("Failed to parse LiveData json: {}", err),
+                    },
+                    Ok(_) => {}
+                    Err(e) => {
+                        eprintln!("WebSocket error: {}", e);
+                        break;
                     }
                 }
-                Err(err) => eprintln!("Failed to parse MapData json: {}", err),
-            },
-            Ok(_) => {}
-            Err(e) => {
-                eprintln!("WebSocket error: {}", e);
-                break;
+            }
+        });
+
+        let time_elapsed = Arc::clone(&time_elapsed_arc);
+        let api_token_clone = api_token.clone();
+        let mut map_data_task = task::spawn(async move {
+            let (ws_stream, _) = match connect_async(url_map_data).await {
+                Ok(w) => w,
+                Err(e) => {
+                    eprintln!("Failed to connect to BSDataPuller MapData WebSocket: {}", e);
+                    return;
+                }
+            };
+
+            println!("Connected to BSDataPuller WebSocket for MapData");
+
+            let (_, mut read) = ws_stream.split();
+
+            while let Some(msg) = read.next().await {
+                match msg {
+                    Ok(Message::Text(text)) => match from_str::<MapData>(&text) {
+                        Ok(data) => {
+                            println!("data here:\n{:#?}", data);
+
+                            if data.level_finished || data.level_quit || data.level_failed {
+                                let elapsed = {
+                                    let elapsed_guard = time_elapsed.lock().await;
+                                    *elapsed_guard
+                                };
+
+                                let percentage = elapsed as f32 / data.duration as f32 * 100_f32;
+                                println!(
+                                "Level finished or quit/failed, time elapsed: {}s ({:.1}% of {})",
+                                elapsed, percentage, data.duration
+                            );
+                                if percentage >= 60_f32 || elapsed >= 30 {
+                                    println!("Scrobbling");
+                                    scrobble(
+                                        &data.song_name,
+                                        &data.song_author,
+                                        data.duration,
+                                        data.unix_timestamp,
+                                        &api_token_clone,
+                                        &data.game_version,
+                                    )
+                                    .await
+                                    .unwrap();
+                                }
+                            }
+                        }
+                        Err(err) => eprintln!("Failed to parse MapData json: {}", err),
+                    },
+                    Ok(_) => {}
+                    Err(e) => {
+                        eprintln!("WebSocket error: {}", e);
+                        break;
+                    }
+                }
+            }
+        });
+
+        tokio::select! {
+            _ = &mut live_data_task => {
+                eprintln!("LiveData task ended, restarting both tasks");
+            }
+            _ = &mut map_data_task => {
+                eprintln!("MapData task ended, restarting both tasks");
             }
         }
+        live_data_task.abort();
+        map_data_task.abort();
     }
-
-    live_data_task.await.expect("LiveData task failed");
-
-    println!("WebSocket closed");
 }
